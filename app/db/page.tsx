@@ -10,16 +10,39 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
+import { Badge } from '@/components/ui/badge';
 
 interface Expense {
   [key: string]: string | number | boolean | null | undefined | Record<string, unknown>;
 }
 
+// Category color mapping
+const categoryColors: Record<string, string> = {
+  food: 'bg-orange-100 text-orange-800 hover:bg-orange-200',
+  transport: 'bg-blue-100 text-blue-800 hover:bg-blue-200',
+  entertainment: 'bg-purple-100 text-purple-800 hover:bg-purple-200',
+  utilities: 'bg-green-100 text-green-800 hover:bg-green-200',
+  shopping: 'bg-pink-100 text-pink-800 hover:bg-pink-200',
+  health: 'bg-red-100 text-red-800 hover:bg-red-200',
+  education: 'bg-indigo-100 text-indigo-800 hover:bg-indigo-200',
+  travel: 'bg-cyan-100 text-cyan-800 hover:bg-cyan-200',
+  business: 'bg-gray-100 text-gray-800 hover:bg-gray-200',
+  other: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
+};
+
 export default function DatabasePage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [columns, setColumns] = useState<string[]>([]);
+  const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
+  const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
     fetchExpenses();
@@ -33,15 +56,6 @@ export default function DatabasePage() {
 
       if (result.success) {
         setExpenses(result.data);
-        
-        // Extract all unique column names from the data
-        if (result.data.length > 0) {
-          const allKeys = new Set<string>();
-          result.data.forEach((item: Expense) => {
-            Object.keys(item).forEach(key => allKeys.add(key));
-          });
-          setColumns(Array.from(allKeys));
-        }
       } else {
         setError(result.error || 'Failed to fetch expenses');
       }
@@ -56,6 +70,22 @@ export default function DatabasePage() {
     if (value === null || value === undefined) return '-';
     if (typeof value === 'object') return JSON.stringify(value);
     return String(value);
+  };
+
+  const getCategoryColor = (category: string): string => {
+    const categoryLower = String(category || '').toLowerCase();
+    return categoryColors[categoryLower] || categoryColors.other;
+  };
+
+  const formatDate = (date: string | number | boolean | null | undefined | Record<string, unknown>): string => {
+    if (!date) return '-';
+    const dateStr = String(date);
+    return dateStr.substring(0, 4);
+  };
+
+  const handleRowClick = (expense: Expense) => {
+    setSelectedExpense(expense);
+    setIsModalOpen(true);
   };
 
   if (loading) {
@@ -169,21 +199,37 @@ export default function DatabasePage() {
                 </TableCaption>
                 <TableHeader>
                   <TableRow>
-                    {columns.map((column) => (
-                      <TableHead key={column} className="font-semibold">
-                        {column}
-                      </TableHead>
-                    ))}
+                    <TableHead className="font-semibold">Vendor</TableHead>
+                    <TableHead className="font-semibold">Category</TableHead>
+                    <TableHead className="font-semibold">Amount</TableHead>
+                    <TableHead className="font-semibold">Date</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {expenses.map((expense, index) => (
-                    <TableRow key={index}>
-                      {columns.map((column) => (
-                        <TableCell key={column}>
-                          {formatValue(expense[column])}
-                        </TableCell>
-                      ))}
+                    <TableRow 
+                      key={index}
+                      onClick={() => handleRowClick(expense)}
+                      className="cursor-pointer"
+                    >
+                      <TableCell className="font-medium">
+                        {formatValue(expense.Vendor || expense.vendor)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge 
+                          className={getCategoryColor(
+                            String(expense.Category || expense.category || 'other')
+                          )}
+                        >
+                          {formatValue(expense.Category || expense.category)}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="font-semibold">
+                        ${formatValue(expense.Amount || expense.amount)}
+                      </TableCell>
+                      <TableCell>
+                        {formatDate(expense.Date || expense.date)}
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -192,6 +238,46 @@ export default function DatabasePage() {
           </div>
         </div>
       </div>
+
+      {/* Transaction Details Modal */}
+      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+        <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle className="text-2xl font-bold">
+              Transaction Details
+            </DialogTitle>
+            <DialogDescription>
+              Complete information about this expense
+            </DialogDescription>
+          </DialogHeader>
+          
+          {selectedExpense && (
+            <div className="mt-4 space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {Object.entries(selectedExpense).map(([key, value]) => (
+                  <div 
+                    key={key} 
+                    className="bg-gray-50 p-4 rounded-lg border border-gray-200"
+                  >
+                    <div className="text-sm font-semibold text-gray-600 uppercase tracking-wide mb-1">
+                      {key}
+                    </div>
+                    <div className="text-base text-gray-900">
+                      {key.toLowerCase() === 'category' ? (
+                        <Badge className={getCategoryColor(String(value || 'other'))}>
+                          {formatValue(value)}
+                        </Badge>
+                      ) : (
+                        formatValue(value)
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
