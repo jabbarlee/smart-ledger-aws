@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useMemo, useRef } from 'react';
 import {
   Table,
   TableBody,
@@ -17,7 +17,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
 import { Badge } from '@/components/ui/badge';
+import { Slider } from '@/components/ui/slider';
+import { Switch } from '@/components/ui/switch';
+import { PieChart, Pie, Cell, ResponsiveContainer, Legend, Tooltip } from 'recharts';
 
 interface Expense {
   [key: string]: string | number | boolean | null | undefined | Record<string, unknown>;
@@ -37,16 +47,115 @@ const categoryColors: Record<string, string> = {
   other: 'bg-slate-100 text-slate-800 hover:bg-slate-200',
 };
 
+// Chart colors for pie chart
+const chartColors: Record<string, string> = {
+  food: '#fb923c',
+  transport: '#60a5fa',
+  entertainment: '#c084fc',
+  utilities: '#4ade80',
+  shopping: '#f472b6',
+  health: '#f87171',
+  education: '#818cf8',
+  travel: '#22d3ee',
+  business: '#9ca3af',
+  other: '#94a3b8',
+};
+
 export default function DatabasePage() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
+  
+  // Filter states
+  const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [amountRange, setAmountRange] = useState<number[]>([0, 10000]);
+  const [maxAmount, setMaxAmount] = useState<number>(10000);
+  
+  // View toggle
+  const [isChartView, setIsChartView] = useState(false);
+  
+  // Polling states
+  const [isPolling, setIsPolling] = useState(false);
+  const [newItemsCount, setNewItemsCount] = useState(0);
+  const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const uploadTimestampRef = useRef<number>(0);
+  const pollingStartTimeRef = useRef<number>(0);
+  const initialCountRef = useRef<number>(0);
 
   useEffect(() => {
+    // Check if we just uploaded a file
+    const uploadTimestamp = sessionStorage.getItem('uploadTimestamp');
+    if (uploadTimestamp) {
+      uploadTimestampRef.current = parseInt(uploadTimestamp, 10);
+      sessionStorage.removeItem('uploadTimestamp');
+      // Start polling for new items
+      setIsPolling(true);
+    }
+    
     fetchExpenses();
   }, []);
+
+  useEffect(() => {
+    if (isPolling) {
+      startPolling();
+    }
+    
+    return () => {
+      stopPolling();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isPolling]);
+
+  const startPolling = () => {
+    pollingStartTimeRef.current = Date.now();
+    initialCountRef.current = expenses.length;
+    
+    const poll = async () => {
+      try {
+        // Stop polling after 30 seconds
+        const elapsedTime = Date.now() - pollingStartTimeRef.current;
+        if (elapsedTime > 30000) {
+          stopPolling();
+          setIsPolling(false);
+          return;
+        }
+
+        const response = await fetch('/api/expenses');
+        const result = await response.json();
+
+        if (result.success) {
+          setExpenses(result.data);
+          
+          // Calculate new items count
+          const newCount = result.data.length - initialCountRef.current;
+          setNewItemsCount(Math.max(0, newCount));
+          
+          // Update max amount for slider
+          const amounts = result.data.map((exp: Expense) => 
+            parseFloat(String(exp.Amount || exp.amount || 0))
+          );
+          const max = Math.max(...amounts, 10000);
+          setMaxAmount(Math.ceil(max));
+          setAmountRange([0, Math.ceil(max)]);
+        }
+      } catch (err) {
+        console.error('Polling error:', err);
+      }
+    };
+
+    // Poll immediately, then every 2 seconds
+    poll();
+    pollingIntervalRef.current = setInterval(poll, 2000);
+  };
+
+  const stopPolling = () => {
+    if (pollingIntervalRef.current) {
+      clearInterval(pollingIntervalRef.current);
+      pollingIntervalRef.current = null;
+    }
+  };
 
   const fetchExpenses = async () => {
     try {
@@ -56,6 +165,15 @@ export default function DatabasePage() {
 
       if (result.success) {
         setExpenses(result.data);
+        initialCountRef.current = result.data.length;
+        
+        // Calculate max amount for slider
+        const amounts = result.data.map((exp: Expense) => 
+          parseFloat(String(exp.Amount || exp.amount || 0))
+        );
+        const max = Math.max(...amounts, 10000);
+        setMaxAmount(Math.ceil(max));
+        setAmountRange([0, Math.ceil(max)]);
       } else {
         setError(result.error || 'Failed to fetch expenses');
       }
@@ -65,6 +183,46 @@ export default function DatabasePage() {
       setLoading(false);
     }
   };
+
+  // Get unique categories
+  const categories = useMemo(() => {
+    const cats = new Set<string>();
+    expenses.forEach((exp) => {
+      const cat = String(exp.Category || exp.category || 'other').toLowerCase();
+      cats.add(cat);
+    });
+    return Array.from(cats).sort();
+  }, [expenses]);
+
+  // Filter expenses
+  const filteredExpenses = useMemo(() => {
+    return expenses.filter((expense) => {
+      const category = String(expense.Category || expense.category || 'other').toLowerCase();
+      const amount = parseFloat(String(expense.Amount || expense.amount || 0));
+      
+      const categoryMatch = selectedCategory === 'all' || category === selectedCategory;
+      const amountMatch = amount >= amountRange[0] && amount <= amountRange[1];
+      
+      return categoryMatch && amountMatch;
+    });
+  }, [expenses, selectedCategory, amountRange]);
+
+  // Calculate category spending for chart
+  const categorySpending = useMemo(() => {
+    const spending: Record<string, number> = {};
+    
+    filteredExpenses.forEach((expense) => {
+      const category = String(expense.Category || expense.category || 'other').toLowerCase();
+      const amount = parseFloat(String(expense.Amount || expense.amount || 0));
+      spending[category] = (spending[category] || 0) + amount;
+    });
+    
+    return Object.entries(spending).map(([name, value]) => ({
+      name: name.charAt(0).toUpperCase() + name.slice(1),
+      value: parseFloat(value.toFixed(2)),
+      color: chartColors[name] || chartColors.other,
+    }));
+  }, [filteredExpenses]);
 
   const formatValue = (value: string | number | boolean | null | undefined | Record<string, unknown>): string => {
     if (value === null || value === undefined) return '-';
@@ -86,6 +244,11 @@ export default function DatabasePage() {
   const handleRowClick = (expense: Expense) => {
     setSelectedExpense(expense);
     setIsModalOpen(true);
+  };
+
+  const resetFilters = () => {
+    setSelectedCategory('all');
+    setAmountRange([0, maxAmount]);
   };
 
   if (loading) {
@@ -136,41 +299,177 @@ export default function DatabasePage() {
   return (
     <div className="min-h-screen bg-gray-50 py-8 px-4 sm:px-6 lg:px-8">
       <div className="max-w-7xl mx-auto">
-        <div className="bg-white rounded-lg shadow-md overflow-hidden">
-          <div className="px-6 py-4 border-b border-gray-200">
+        {/* Processing Banner */}
+        {isPolling && (
+          <div className="mb-4 bg-blue-50 border border-blue-200 rounded-lg p-4 animate-fade-in">
             <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="flex-shrink-0">
+                  <svg
+                    className="w-5 h-5 text-blue-600 animate-spin"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                  >
+                    <circle
+                      className="opacity-25"
+                      cx="12"
+                      cy="12"
+                      r="10"
+                      stroke="currentColor"
+                      strokeWidth="4"
+                    />
+                    <path
+                      className="opacity-75"
+                      fill="currentColor"
+                      d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                    />
+                  </svg>
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-blue-900">
+                    Processing your receipt...
+                  </p>
+                  <p className="text-xs text-blue-700">
+                    New items will appear automatically as they&apos;re processed
+                    {newItemsCount > 0 && ` • ${newItemsCount} new item${newItemsCount === 1 ? '' : 's'} added`}
+                  </p>
+                </div>
+              </div>
+              <button
+                onClick={() => {
+                  stopPolling();
+                  setIsPolling(false);
+                }}
+                className="text-blue-600 hover:text-blue-800 text-sm font-medium"
+              >
+                Stop
+              </button>
+            </div>
+          </div>
+        )}
+        
+        <div className="bg-white rounded-lg shadow-md overflow-hidden">
+          {/* Header */}
+          <div className="px-6 py-4 border-b border-gray-200">
+            <div className="flex items-center justify-between flex-wrap gap-4">
               <div>
                 <h1 className="text-2xl font-bold text-gray-900">
                   Expenses Database
                 </h1>
                 <p className="mt-1 text-sm text-gray-600">
-                  Total records: {expenses.length}
+                  Showing {filteredExpenses.length} of {expenses.length} records
                 </p>
               </div>
-              <button
-                onClick={fetchExpenses}
-                className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-md transition-colors flex items-center gap-2"
-              >
-                <svg
-                  className="w-4 h-4"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              <div className="flex items-center gap-4">
+                {/* View Toggle */}
+                <div className="flex items-center gap-2 bg-gray-100 px-4 py-2 rounded-md">
+                  <svg
+                    className={`w-5 h-5 ${!isChartView ? 'text-blue-600' : 'text-gray-400'}`}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M3 10h18M3 14h18m-9-4v8m-7 0h14a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"
+                    />
+                  </svg>
+                  <Switch
+                    checked={isChartView}
+                    onCheckedChange={setIsChartView}
                   />
-                </svg>
-                Refresh
+                  <svg
+                    className={`w-5 h-5 ${isChartView ? 'text-blue-600' : 'text-gray-400'}`}
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M11 3.055A9.001 9.001 0 1020.945 13H11V3.055z M20.488 9H15V3.512A9.025 9.025 0 0120.488 9z"
+                    />
+                  </svg>
+                </div>
+                <button
+                  onClick={fetchExpenses}
+                  className="bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-md transition-colors flex items-center gap-2"
+                >
+                  <svg
+                    className="w-4 h-4"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                    />
+                  </svg>
+                  Refresh
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Filters */}
+          <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              {/* Category Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Filter by Category
+                </label>
+                <Select value={selectedCategory} onValueChange={setSelectedCategory}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select category" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Categories</SelectItem>
+                    {categories.map((cat) => (
+                      <SelectItem key={cat} value={cat}>
+                        {cat.charAt(0).toUpperCase() + cat.slice(1)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Amount Range Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Amount Range: ${amountRange[0]} - ${amountRange[1]}
+                </label>
+                <Slider
+                  min={0}
+                  max={maxAmount}
+                  step={10}
+                  value={amountRange}
+                  onValueChange={setAmountRange}
+                  className="w-full"
+                />
+              </div>
+            </div>
+
+            {/* Reset Filters Button */}
+            <div className="mt-4 flex justify-end">
+              <button
+                onClick={resetFilters}
+                className="text-sm text-blue-600 hover:text-blue-700 font-medium"
+              >
+                Reset Filters
               </button>
             </div>
           </div>
 
-          <div className="overflow-x-auto">
-            {expenses.length === 0 ? (
+          {/* Content Area */}
+          <div className="p-6">
+            {filteredExpenses.length === 0 ? (
               <div className="text-center py-12">
                 <svg
                   className="mx-auto h-12 w-12 text-gray-400"
@@ -189,10 +488,75 @@ export default function DatabasePage() {
                   No expenses found
                 </h3>
                 <p className="mt-1 text-sm text-gray-500">
-                  The Expenses table is empty.
+                  Try adjusting your filters to see more results.
                 </p>
               </div>
+            ) : isChartView ? (
+              /* Chart View */
+              <div className="space-y-6">
+                <div className="text-center">
+                  <h2 className="text-xl font-semibold text-gray-900 mb-2">
+                    Spending by Category
+                  </h2>
+                  <p className="text-sm text-gray-600">
+                    Total: ${categorySpending.reduce((sum, cat) => sum + cat.value, 0).toFixed(2)}
+                  </p>
+                </div>
+                <ResponsiveContainer width="100%" height={500}>
+                  <PieChart>
+                    <Pie
+                      data={categorySpending}
+                      cx="50%"
+                      cy="50%"
+                      labelLine={false}
+                      label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(1)}%`}
+                      outerRadius={150}
+                      fill="#8884d8"
+                      dataKey="value"
+                    >
+                      {categorySpending.map((entry, index) => (
+                        <Cell key={`cell-${index}`} fill={entry.color} />
+                      ))}
+                    </Pie>
+                    <Tooltip 
+                      formatter={(value: number) => `$${value.toFixed(2)}`}
+                    />
+                    <Legend />
+                  </PieChart>
+                </ResponsiveContainer>
+                
+                {/* Category Summary Cards */}
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-6">
+                  {categorySpending.map((cat) => (
+                    <div 
+                      key={cat.name}
+                      className="bg-white border border-gray-200 rounded-lg p-4 shadow-sm"
+                    >
+                      <div className="flex items-center justify-between">
+                        <Badge className={getCategoryColor(cat.name.toLowerCase())}>
+                          {cat.name}
+                        </Badge>
+                        <div 
+                          className="w-4 h-4 rounded-full"
+                          style={{ backgroundColor: cat.color }}
+                        />
+                      </div>
+                      <div className="mt-2">
+                        <p className="text-2xl font-bold text-gray-900">
+                          ${cat.value.toFixed(2)}
+                        </p>
+                        <p className="text-sm text-gray-500">
+                          {filteredExpenses.filter(e => 
+                            String(e.Category || e.category || 'other').toLowerCase() === cat.name.toLowerCase()
+                          ).length} transactions
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             ) : (
+              /* Table View */
               <Table>
                 <TableCaption>
                   A list of all expenses from DynamoDB
@@ -206,7 +570,7 @@ export default function DatabasePage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {expenses.map((expense, index) => (
+                  {filteredExpenses.map((expense, index) => (
                     <TableRow 
                       key={index}
                       onClick={() => handleRowClick(expense)}
