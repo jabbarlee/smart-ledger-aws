@@ -70,6 +70,7 @@ export default function DatabasePage() {
   
   // Filter states
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
+  const [selectedStatement, setSelectedStatement] = useState<string>('all');
   const [amountRange, setAmountRange] = useState<number[]>([0, 10000]);
   const [maxAmount, setMaxAmount] = useState<number>(10000);
   
@@ -79,6 +80,7 @@ export default function DatabasePage() {
   // Polling states
   const [isPolling, setIsPolling] = useState(false);
   const [newItemsCount, setNewItemsCount] = useState(0);
+  const [currentStatementId, setCurrentStatementId] = useState<string | null>(null);
   const pollingIntervalRef = useRef<NodeJS.Timeout | null>(null);
   const uploadTimestampRef = useRef<number>(0);
   const pollingStartTimeRef = useRef<number>(0);
@@ -87,9 +89,18 @@ export default function DatabasePage() {
   useEffect(() => {
     // Check if we just uploaded a file
     const uploadTimestamp = sessionStorage.getItem('uploadTimestamp');
+    const statementId = sessionStorage.getItem('statementId');
+    
     if (uploadTimestamp) {
       uploadTimestampRef.current = parseInt(uploadTimestamp, 10);
       sessionStorage.removeItem('uploadTimestamp');
+      
+      if (statementId) {
+        setCurrentStatementId(statementId);
+        setSelectedStatement(statementId);
+        sessionStorage.removeItem('statementId');
+      }
+      
       // Start polling for new items
       setIsPolling(true);
     }
@@ -184,6 +195,16 @@ export default function DatabasePage() {
     }
   };
 
+  // Get unique statements
+  const statements = useMemo(() => {
+    const stmts = new Set<string>();
+    expenses.forEach((exp) => {
+      const stmt = String(exp.StatementId || exp.statementId || exp.RawJobId || '');
+      if (stmt) stmts.add(stmt);
+    });
+    return Array.from(stmts).sort().reverse(); // Most recent first
+  }, [expenses]);
+
   // Get unique categories
   const categories = useMemo(() => {
     const cats = new Set<string>();
@@ -199,13 +220,15 @@ export default function DatabasePage() {
     return expenses.filter((expense) => {
       const category = String(expense.Category || expense.category || 'other').toLowerCase();
       const amount = parseFloat(String(expense.Amount || expense.amount || 0));
+      const statementId = String(expense.StatementId || expense.statementId || expense.RawJobId || '');
       
       const categoryMatch = selectedCategory === 'all' || category === selectedCategory;
       const amountMatch = amount >= amountRange[0] && amount <= amountRange[1];
+      const statementMatch = selectedStatement === 'all' || statementId === selectedStatement;
       
-      return categoryMatch && amountMatch;
+      return categoryMatch && amountMatch && statementMatch;
     });
-  }, [expenses, selectedCategory, amountRange]);
+  }, [expenses, selectedCategory, selectedStatement, amountRange]);
 
   // Calculate category spending for chart
   const categorySpending = useMemo(() => {
@@ -248,6 +271,7 @@ export default function DatabasePage() {
 
   const resetFilters = () => {
     setSelectedCategory('all');
+    setSelectedStatement('all');
     setAmountRange([0, maxAmount]);
   };
 
@@ -327,11 +351,11 @@ export default function DatabasePage() {
                 </div>
                 <div>
                   <p className="text-sm font-semibold text-blue-900">
-                    Processing your receipt...
+                    Processing your statement...
                   </p>
                   <p className="text-xs text-blue-700">
-                    New items will appear automatically as they&apos;re processed
-                    {newItemsCount > 0 && ` • ${newItemsCount} new item${newItemsCount === 1 ? '' : 's'} added`}
+                    New expenses will appear automatically as they&apos;re processed
+                    {newItemsCount > 0 && ` • ${newItemsCount} new expense${newItemsCount === 1 ? '' : 's'} added`}
                   </p>
                 </div>
               </div>
@@ -419,7 +443,27 @@ export default function DatabasePage() {
 
           {/* Filters */}
           <div className="px-6 py-4 bg-gray-50 border-b border-gray-200">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              {/* Statement Filter */}
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-2">
+                  Filter by Statement
+                </label>
+                <Select value={selectedStatement} onValueChange={setSelectedStatement}>
+                  <SelectTrigger className="w-full">
+                    <SelectValue placeholder="Select statement" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All Statements</SelectItem>
+                    {statements.map((stmt, index) => (
+                      <SelectItem key={stmt} value={stmt}>
+                        Statement {statements.length - index} {currentStatementId === stmt && '(Current)'}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              
               {/* Category Filter */}
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-2">
